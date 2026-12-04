@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Background Apps Tracker</title>
+<style>
+:root{--bg:#f2f5f9;--surface:#fff;--ink:#16202e;--muted:#4b5a6e;--line:#c9d3df;--cpu:#0b6e78;--ram:#5b4aa8;--bar:#dde6f0;--focus:#c2410c;--bad:#8a1c1c;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--bg:#10161f;--surface:#18212d;--ink:#e8eef6;--muted:#a8b5c7;--line:#33425a;--cpu:#4fc3cf;--ram:#b3a6f2;--bar:#273448;--focus:#fbbf24;--bad:#ffa3a3}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif}
+body[data-metric=cpu]{--accent:var(--cpu)} body[data-metric=ram]{--accent:var(--ram)}
+a,button,input,select,summary,[tabindex]{outline-offset:2px}
+:focus-visible{outline:3px solid var(--focus)}
+.skip{position:absolute;left:-999px;top:0;background:var(--surface);padding:.6rem 1rem;z-index:9}
+.skip:focus{left:.5rem;top:.5rem}
+header,main{max-width:1100px;margin:0 auto;padding:0 1.25rem}
+header{padding-top:1.75rem;padding-bottom:.5rem}
+h1{font-size:1.9rem;line-height:1.2;margin:0;letter-spacing:-.01em}
+h2{font-size:1.25rem;margin:0 0 .75rem;line-height:1.3}
+.sub{margin:.25rem 0 0;color:var(--muted);max-width:60ch}
+.status{display:inline-flex;gap:.5rem;align-items:center;margin-top:.75rem;font-size:.95rem}
+.badge{font-weight:600;border:2px solid currentColor;border-radius:999px;padding:0 .6rem}
+.badge.ok{color:var(--cpu)} .badge.bad{color:var(--bad)}
+section{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:1.25rem;margin:1.25rem 0}
+.meters{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:1rem;margin:0;padding:0;list-style:none}
+.meters label{display:flex;justify-content:space-between;font-weight:600}
+.meters meter{width:100%;height:14px;margin-top:.25rem}
+.controls{display:flex;flex-wrap:wrap;gap:1rem 2rem;align-items:flex-end}
+fieldset{border:0;margin:0;padding:0}
+legend{font-weight:600;padding:0;margin-bottom:.25rem}
+.seg label{display:inline-block;border:2px solid var(--line);padding:.35rem .9rem;margin-right:-2px;cursor:pointer;min-height:40px}
+.seg label:first-of-type{border-radius:8px 0 0 8px}.seg label:last-of-type{border-radius:0 8px 8px 0}
+.seg input{position:absolute;opacity:0}
+.seg input:checked+span{font-weight:700}
+.seg label:has(input:checked){background:var(--accent);border-color:var(--accent);color:var(--surface)}
+.seg label:has(input:focus-visible){outline:3px solid var(--focus)}
+select,input[type=text],button{font:inherit;color:var(--ink);background:var(--surface);border:2px solid var(--line);border-radius:8px;padding:.35rem .7rem;min-height:40px}
+button{cursor:pointer;font-weight:600}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--surface)}
+.chk{display:flex;gap:.5rem;align-items:center;min-height:40px}
+.chk input{width:1.2rem;height:1.2rem}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+caption{text-align:left;color:var(--muted);padding-bottom:.5rem}
+th,td{text-align:left;padding:.5rem .6rem;border-bottom:1px solid var(--line);vertical-align:middle}
+th[scope=col]{font-size:.9rem;color:var(--muted)}
+td.num{text-align:right}th.num{text-align:right}
+.apps button{border:0;background:none;padding:.2rem .4rem;min-height:32px;text-decoration:underline;text-underline-offset:3px;font-weight:600;text-align:left}
+.apps button[aria-pressed=true]{background:var(--accent);color:var(--surface);border-radius:6px;text-decoration:none}
+.avg{display:flex;align-items:center;gap:.6rem;min-width:200px}
+.bar{flex:1;height:12px;background:var(--bar);border-radius:6px;overflow:hidden}
+.bar span{display:block;height:100%;background:var(--accent)}
+.avg b{min-width:5.5rem;text-align:right;font-weight:600}
+svg.chart{width:100%;height:auto;display:block}
+svg .grid{stroke:var(--line);stroke-width:1} svg text{fill:var(--muted);font-size:12px}
+.legend{display:flex;gap:1.25rem;flex-wrap:wrap;list-style:none;margin:.25rem 0 .5rem;padding:0;font-size:.95rem}
+.legend svg{vertical-align:middle;margin-right:.4rem}
+details{margin-top:.5rem} summary{cursor:pointer;font-weight:600;min-height:32px}
+.empty,.note{color:var(--muted)}
+.err{background:var(--surface);border:2px solid var(--bad);color:var(--bad);padding:.75rem 1rem;border-radius:8px;margin:1rem 0}
+footer{max-width:1100px;margin:0 auto;padding:0 1.25rem 2rem;color:var(--muted);font-size:.9rem}
+@media (prefers-reduced-motion:no-preference){.bar span{transition:width .3s}}
+</style>
+</head>
+<body data-metric="cpu">
+<a class="skip" href="#main">Skip to results</a>
+<header>
+  <h1>Background Apps Tracker</h1>
+  <p class="sub">See which apps use the most CPU and memory on this computer, now and over time.</p>
+  <p class="status" id="health"><span class="badge">Checking</span><span>Connecting to the collector</span></p>
+</header>
+<main id="main">
+  <div id="error" class="err" role="alert" hidden></div>
+
+  <section aria-labelledby="h-now">
+    <h2 id="h-now">This computer right now</h2>
+    <ul class="meters" id="meters"></ul>
+  </section>
+
+  <section aria-labelledby="h-ctl">
+    <h2 id="h-ctl">View settings</h2>
+    <div class="controls">
+      <fieldset class="seg"><legend>Rank apps by</legend>
+        <label><input type="radio" name="metric" value="cpu" checked><span>CPU</span></label><label><input type="radio" name="metric" value="ram"><span>Memory</span></label>
+      </fieldset>
+      <div><label for="range" style="font-weight:600;display:block;margin-bottom:.25rem">Time range</label>
+        <select id="range"><option value="1">Last hour</option><option value="6">Last 6 hours</option><option value="24">Last 24 hours</option><option value="168">Last 7 days</option></select></div>
+      <label class="chk"><input type="checkbox" id="auto" checked> Refresh every 10 seconds</label>
+      <button type="button" id="refresh">Refresh now</button>
+      <span class="note" id="updated"></span>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-top">
+    <h2 id="h-top">Apps using the most</h2>
+    <div class="scroll"><table class="apps"><caption id="top-cap"></caption>
+      <thead><tr><th scope="col">App (select to see its history)</th><th scope="col" id="th-avg">Average</th><th scope="col" class="num" id="th-peak">Peak</th><th scope="col" class="num" id="th-other">Other</th></tr></thead>
+      <tbody id="top-body"></tbody></table></div>
+    <p class="empty" id="top-empty" hidden>No data yet. The first sample arrives about 10 seconds after the server starts.</p>
+    <p class="note">Apps with many processes, such as a browser, are added together. CPU is a share of the whole computer.</p>
+  </section>
+
+  <section aria-labelledby="h-hist"><h2 id="h-hist">App history</h2><div id="hist"></div></section>
+  <section aria-labelledby="h-sys"><h2 id="h-sys">Whole computer over time</h2><div id="sys"></div></section>
+
+</main>
+<footer>Runs only on this computer (127.0.0.1). <a href="/docs">API documentation</a></footer>
+
+<script>
+const $=s=>document.querySelector(s);
+const S={metric:'cpu',hours:1,app:null,timer:null};
+const fmt={cpu:v=>v.toFixed(1)+'%',ram:v=>v>=1024?(v/1024).toFixed(2)+' GB':Math.round(v)+' MB'};
+const LBL={cpu:'CPU',ram:'Memory'};
+function el(t,a={},...k){const e=document.createElement(t);for(const[n,v]of Object.entries(a))e.setAttribute(n,v);e.append(...k);return e}
+function ns(t,a={}){const e=document.createElementNS('http://www.w3.org/2000/svg',t);for(const[n,v]of Object.entries(a))e.setAttribute(n,v);return e}
+async function api(p,o){const r=await fetch(p,o);if(!r.ok)throw new Error(`${r.status} ${r.statusText} (${p})`);return r.json()}
+const tfmt=(ms,h)=>{const d=new Date(ms);return h>24?d.toLocaleString([],{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})};
+const niceMax=v=>{if(v<=0)return 1;const p=10**Math.floor(Math.log10(v));for(const m of[1,2,2.5,5,10])if(v<=m*p)return m*p;return 10*p};
+
+function lineChart(host,{series,yMax,fy,label,desc}){
+  host.replaceChildren();
+  const all=series.flatMap(s=>s.pts);
+  if(!all.length){host.append(el('p',{class:'empty'},'No data in this time range yet.'));return}
+  const W=720,H=240,L=58,R=12,T=12,B=28,t0=Math.min(...all.map(p=>p.t)),t1=Math.max(...all.map(p=>p.t));
+  const x=t=>L+(t1===t0?.5:(t-t0)/(t1-t0))*(W-L-R), y=v=>T+(1-v/yMax)*(H-T-B);
+  const id='c'+Math.random().toString(36).slice(2,7);
+  const svg=ns('svg',{class:'chart',viewBox:`0 0 ${W} ${H}`,role:'img','aria-labelledby':id+'t '+id+'d'});
+  const ti=ns('title',{id:id+'t'});ti.textContent=label;const de=ns('desc',{id:id+'d'});de.textContent=desc;svg.append(ti,de);
+  for(let i=0;i<=4;i++){const v=yMax*i/4;svg.append(ns('line',{class:'grid',x1:L,x2:W-R,y1:y(v),y2:y(v)}));
+    const tx=ns('text',{x:L-6,y:y(v)+4,'text-anchor':'end'});tx.textContent=fy(v);svg.append(tx)}
+  let prev='';for(let i=0;i<=3;i++){const t=t0+(t1-t0)*i/3,txt=tfmt(t,S.hours);if(txt===prev)continue;prev=txt;
+    const tx=ns('text',{x:x(t),y:H-8,'text-anchor':t1===t0?'middle':i==0?'start':i==3?'end':'middle'});tx.textContent=txt;svg.append(tx)}
+  for(const s of series){
+    svg.append(ns('path',{d:s.pts.map((p,i)=>(i?'L':'M')+x(p.t).toFixed(1)+' '+y(p.v).toFixed(1)).join(''),fill:'none',stroke:s.color,'stroke-width':s.w||2.5,'stroke-dasharray':s.dash||'none','stroke-linejoin':'round'}));
+    if(s.pts.length<3)s.pts.forEach(p=>svg.append(ns('circle',{cx:x(p.t),cy:y(p.v),r:3.5,fill:s.color})))}
+  const lg=el('ul',{class:'legend'});
+  for(const s of series){const k=ns('svg',{width:34,height:10,'aria-hidden':'true'});k.append(ns('line',{x1:0,x2:34,y1:5,y2:5,stroke:s.color,'stroke-width':3,'stroke-dasharray':s.dash||'none'}));lg.append(el('li',{},k,s.label))}
+  // data table alternative
+  const tb=el('table',{},el('thead',{},el('tr',{},el('th',{scope:'col'},'Time'),...series.map(s=>el('th',{scope:'col',class:'num'},s.label)))));
+  const body=el('tbody');series[0].pts.forEach((p,i)=>body.append(el('tr',{},el('th',{scope:'row'},tfmt(p.t,S.hours)),...series.map(s=>el('td',{class:'num'},s.pts[i]?fy(s.pts[i].v):'')))));tb.append(body);
+  host.append(lg,svg,el('details',{},el('summary',{},'Show this chart as a table'),el('div',{class:'scroll',role:'region','aria-label':label+' data table',tabindex:'0'},tb)));
+}
+
+function showError(m){const e=$('#error');e.hidden=!m;e.textContent=m||''}
+
+async function loadHealth(){
+  const h=await api('/health'),p=$('#health');
+  const ok=h.status==='ok',txt={ok:'Running',starting:'Starting',degraded:'Needs attention'}[h.status]||h.status;
+  p.replaceChildren(el('span',{class:'badge '+(ok?'ok':'bad')},txt),el('span',{},
+    h.last_sample_age_seconds==null?'Waiting for the first sample.':`Last sample ${Math.round(h.last_sample_age_seconds)} s ago. The monitor itself uses ${h.monitor_overhead.cpu_percent}% CPU and ${h.monitor_overhead.ram_mb} MB.`+(h.last_error?' Error: '+h.last_error:'')));
+}
+async function loadSystem(){
+  const s=await api('/system'),ul=$('#meters');ul.replaceChildren();
+  const add=(id,name,v,text)=>{const m=el('meter',{id,min:0,max:100,value:v??0,'aria-labelledby':id+'l'});
+    ul.append(el('li',{},el('label',{id:id+'l',for:id},el('span',{},name),el('span',{},text)),m))};
+  add('m1','CPU',s.cpu_percent,s.cpu_percent.toFixed(0)+'%');
+  add('m2','Memory',s.ram_percent,s.ram_percent.toFixed(0)+'%');
+  add('m3','Disk',s.disk_percent,s.disk_percent==null?'Unknown':s.disk_percent.toFixed(0)+'% full');
+  add('m4','Battery',s.battery_percent,s.battery_percent==null?'No battery':s.battery_percent.toFixed(0)+'%');
+}
+async function loadTop(){
+  const d=await api(`/processes/top?hours=${S.hours}&metric=${S.metric}&limit=10`),m=S.metric,o=m==='cpu'?'ram':'cpu';
+  const key=x=>({cpu:{a:'avg_cpu',p:'peak_cpu'},ram:{a:'avg_ram_mb',p:'peak_ram_mb'}}[x]);
+  $('#top-cap').textContent=`Top ${d.apps.length} apps by ${LBL[m]}, ${$('#range').selectedOptions[0].text.toLowerCase()}`;
+  $('#th-avg').textContent='Average '+LBL[m];$('#th-peak').textContent='Peak '+LBL[m];$('#th-other').textContent='Average '+LBL[o];
+  $('#top-empty').hidden=d.apps.length>0;
+  if(!S.app||!d.apps.some(a=>a.name===S.app))S.app=d.apps[0]?.name||null;
+  const mx=Math.max(...d.apps.map(a=>a[key(m).a]),0.0001),tb=$('#top-body');tb.replaceChildren();
+  for(const a of d.apps){
+    const b=el('button',{type:'button','aria-pressed':String(a.name===S.app)},a.name);
+    b.onclick=()=>{S.app=a.name;loadTop();loadHist().catch(e=>showError(e.message))};
+    tb.append(el('tr',{},el('th',{scope:'row'},b),
+      el('td',{},el('div',{class:'avg'},el('div',{class:'bar','aria-hidden':'true'},el('span',{style:`width:${Math.max(2,a[key(m).a]/mx*100)}%`})),el('b',{},fmt[m](a[key(m).a])))),
+      el('td',{class:'num'},fmt[m](a[key(m).p])),el('td',{class:'num'},fmt[o](a[key(o).a]))));
+  }
+}
+async function loadHist(){
+  const host=$('#hist');
+  if(!S.app){host.replaceChildren(el('p',{class:'empty'},'Select an app above to see its history.'));return}
+  const d=await api(`/processes/${encodeURIComponent(S.app)}/history?hours=${S.hours}`),m=S.metric;
+  const a=m==='cpu'?'avg_cpu':'avg_ram_mb',x=m==='cpu'?'max_cpu':'max_ram_mb',col=`var(--${m})`;
+  const pts=k=>d.points.map(p=>({t:Date.parse(p.ts),v:p[k]}));
+  const peak=Math.max(...d.points.map(p=>p[x]),0);
+  $('#h-hist').textContent='History: '+S.app;
+  lineChart(host,{series:[{label:'Average '+LBL[m],color:col,pts:pts(a)},{label:'Peak '+LBL[m],color:col,dash:'6 4',w:2,pts:pts(x)}],
+    yMax:niceMax(peak*1.05),fy:fmt[m],label:`${S.app} ${LBL[m]} over time`,
+    desc:`Line chart of ${S.app} ${LBL[m]} use. Highest value ${fmt[m](peak)}.`});
+}
+async function loadSys(){
+  const d=await api(`/system/history?hours=${S.hours}`);
+  const pts=k=>d.points.filter(p=>p[k]!=null).map(p=>({t:Date.parse(p.ts),v:p[k]}));
+  lineChart($('#sys'),{series:[{label:'CPU',color:'var(--cpu)',pts:pts('cpu_percent')},{label:'Memory',color:'var(--ram)',dash:'6 4',pts:pts('ram_percent')}],
+    yMax:100,fy:v=>Math.round(v)+'%',label:'Whole-computer CPU and memory over time',desc:'Line chart of total CPU and memory percent for this computer.'});
+}
+async function refresh(){
+  const jobs=[loadHealth(),loadSystem(),loadTop().then(loadHist),loadSys()];
+  const res=await Promise.allSettled(jobs),bad=res.find(r=>r.status==='rejected');
+  showError(bad?`Could not load some data: ${bad.reason.message}. Check that the server is running.`:'');
+  $('#updated').textContent='Updated '+new Date().toLocaleTimeString();
+}
+function schedule(){clearInterval(S.timer);if($('#auto').checked)S.timer=setInterval(refresh,10000)}
+document.querySelectorAll('input[name=metric]').forEach(r=>r.onchange=()=>{S.metric=r.value;document.body.dataset.metric=r.value;refresh()});
+$('#range').onchange=e=>{S.hours=+e.target.value;refresh()};
+$('#auto').onchange=schedule;$('#refresh').onclick=refresh;
+refresh();schedule();
+</script>
+</body>
+</html>

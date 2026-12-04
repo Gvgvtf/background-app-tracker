@@ -1,0 +1,14 @@
+# Environment and build output
+.venv/
+build/
+dist/
+*.spec
+__pycache__/
+.pytest_cache/
+
+# Personal data: the database lists the apps you run, so never publish it
+*.db
+*.db-wal
+*.db-shm
+tracker.log
+*.log
