@@ -60,3 +60,12 @@ def test_slow_moment_context(conn):
     assert ctx["note"] == "lag" and ctx["top_cpu"][0]["name"] == "chrome.exe"
     assert ctx["system"]["cpu_percent"] == 30
     assert len(db.slow_moments_with_context(conn)) == 1
+
+
+def test_alerts_stored_listed_and_cleaned(conn):
+    db.add_alert(conn, NOW, "chrome.exe", 86.44, 5.02)
+    db.add_alert(conn, NOW + 100, "game.exe", 91.0, 6.0)
+    a = db.recent_alerts(conn)
+    assert [x["name"] for x in a] == ["game.exe", "chrome.exe"] and a[1]["avg_cpu"] == 86.4
+    db.cleanup(conn, NOW + 50)
+    assert [x["name"] for x in db.recent_alerts(conn)] == ["game.exe"]

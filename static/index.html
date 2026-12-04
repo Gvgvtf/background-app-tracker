@@ -57,6 +57,8 @@ svg .grid{stroke:var(--line);stroke-width:1} svg text{fill:var(--muted);font-siz
 .legend{display:flex;gap:1.25rem;flex-wrap:wrap;list-style:none;margin:.25rem 0 .5rem;padding:0;font-size:.95rem}
 .legend svg{vertical-align:middle;margin-right:.4rem}
 details{margin-top:.5rem} summary{cursor:pointer;font-weight:600;min-height:32px}
+.plain{margin:0;padding-left:1.2rem}.plain li{margin:.25rem 0}
+td.cmd{word-break:break-all;font-size:.85rem;color:var(--muted)}
 .empty,.note{color:var(--muted)}
 .err{background:var(--surface);border:2px solid var(--bad);color:var(--bad);padding:.75rem 1rem;border-radius:8px;margin:1rem 0}
 footer{max-width:1100px;margin:0 auto;padding:0 1.25rem 2rem;color:var(--muted);font-size:.9rem}
@@ -104,6 +106,21 @@ footer{max-width:1100px;margin:0 auto;padding:0 1.25rem 2rem;color:var(--muted);
   <section aria-labelledby="h-hist"><h2 id="h-hist">App history</h2><div id="hist"></div></section>
   <section aria-labelledby="h-sys"><h2 id="h-sys">Whole computer over time</h2><div id="sys"></div></section>
 
+  <section aria-labelledby="h-alerts">
+    <h2 id="h-alerts">Alerts</h2>
+    <p class="note" id="alert-rules"></p>
+    <div id="alerts"></div>
+    <p><button type="button" id="alert-test">Send test alert</button></p>
+    <p id="alert-msg" role="status" class="note"></p>
+  </section>
+
+  <section aria-labelledby="h-start">
+    <h2 id="h-start">Programs that start with your computer</h2>
+    <div class="scroll"><table><caption id="start-cap"></caption>
+      <thead><tr><th scope="col">Program</th><th scope="col">Status</th><th scope="col">Running now</th><th scope="col">Starts from</th><th scope="col">Command</th></tr></thead>
+      <tbody id="start-body"></tbody></table></div>
+    <p class="empty" id="start-empty" hidden>No startup programs were found.</p>
+  </section>
 </main>
 <footer>Runs only on this computer (127.0.0.1). <a href="/docs">API documentation</a></footer>
 
@@ -193,8 +210,24 @@ async function loadSys(){
   lineChart($('#sys'),{series:[{label:'CPU',color:'var(--cpu)',pts:pts('cpu_percent')},{label:'Memory',color:'var(--ram)',dash:'6 4',pts:pts('ram_percent')}],
     yMax:100,fy:v=>Math.round(v)+'%',label:'Whole-computer CPU and memory over time',desc:'Line chart of total CPU and memory percent for this computer.'});
 }
+async function loadAlerts(){
+  const d=await api('/alerts?limit=10'),r=d.rules;
+  $('#alert-rules').textContent=r.enabled?`You get an alert when an app uses more than ${r.cpu_percent}% of the CPU for ${r.minutes} minutes in a row. Discord alerts: ${r.discord_configured?'on':'off'}.`:'Alerts are turned off.';
+  const h=$('#alerts');h.replaceChildren();
+  if(!d.alerts.length){h.append(el('p',{class:'empty'},'No alerts yet.'));return}
+  const ul=el('ul',{class:'plain'});
+  for(const a of d.alerts)ul.append(el('li',{},new Date(a.ts).toLocaleString([],{dateStyle:'medium',timeStyle:'short'})+': '+a.name+' averaged '+Math.round(a.avg_cpu)+'% CPU for '+Math.round(a.minutes)+' minutes.'));
+  h.append(ul);
+}
+async function loadStartup(){
+  const d=await api('/startup'),tb=$('#start-body');tb.replaceChildren();
+  $('#start-empty').hidden=d.items.length>0;
+  $('#start-cap').textContent=d.items.length?`${d.items.length} programs set to start automatically`:'';
+  for(const i of d.items)tb.append(el('tr',{},el('th',{scope:'row'},i.name),el('td',{},i.enabled?'Enabled':'Disabled'),
+    el('td',{},i.running==null?'Unknown':i.running?'Yes':'No'),el('td',{},i.source),el('td',{class:'cmd'},i.command)));
+}
 async function refresh(){
-  const jobs=[loadHealth(),loadSystem(),loadTop().then(loadHist),loadSys()];
+  const jobs=[loadHealth(),loadSystem(),loadTop().then(loadHist),loadSys(),loadAlerts(),loadStartup()];
   const res=await Promise.allSettled(jobs),bad=res.find(r=>r.status==='rejected');
   showError(bad?`Could not load some data: ${bad.reason.message}. Check that the server is running.`:'');
   $('#updated').textContent='Updated '+new Date().toLocaleTimeString();
@@ -202,6 +235,10 @@ async function refresh(){
 function schedule(){clearInterval(S.timer);if($('#auto').checked)S.timer=setInterval(refresh,10000)}
 document.querySelectorAll('input[name=metric]').forEach(r=>r.onchange=()=>{S.metric=r.value;document.body.dataset.metric=r.value;refresh()});
 $('#range').onchange=e=>{S.hours=+e.target.value;refresh()};
+$('#alert-test').onclick=async()=>{const m=$('#alert-msg');
+  try{const r=await api('/alerts/test',{method:'POST'});
+    m.textContent=r.sent?`Test alert sent to ${r.sent} place(s).`+(r.errors.length?' Problem: '+r.errors.join('; '):''):(r.errors.length?'Could not send: '+r.errors.join('; '):'No alert channel is set up. Use the desktop app for notifications, or add a Discord webhook (see the README).')}
+  catch(e){m.textContent='Could not send: '+e.message}};
 $('#auto').onchange=schedule;$('#refresh').onclick=refresh;
 refresh();schedule();
 </script>

@@ -33,6 +33,9 @@ auto-refresh can be turned off.
 | GET | `/system/history?hours=24` | Stored system-wide samples (extra) |
 | POST | `/slow-moments` `{"note": "...", "at": optional ISO time}` | Flag a slow moment; response shows what was running |
 | GET | `/slow-moments` | All flagged moments, each matched to the top apps around then |
+| GET | `/alerts` | Recent CPU alerts and the rules that trigger them |
+| POST | `/alerts/test` | Send a test notification to every configured channel |
+| GET | `/startup` | Programs set to start with the computer, and whether each is running |
 | GET | `/health` | Collector status, last sample age, the monitor's own CPU/RAM |
 
 `/processes/top`, `/history` and `/system/history` also accept `start` and `end` (ISO, local time
@@ -69,12 +72,43 @@ If you built the desktop app, it starts in the tray at login (no window). Otherw
 with no console window and the dashboard is at http://127.0.0.1:8765/. Logs go to `tracker.log`. To stop it for good, run
 `.\uninstall-startup.ps1`. If you get "Access is denied", run PowerShell as Administrator once.
 
+## Alerts
+When an app stays at or above **80% of the whole computer's CPU for 5 minutes in a row**, an alert is
+saved, shown on the dashboard, and sent to your notification channels. The same app won't alert again
+for 30 minutes. A streak resets if the app drops below the threshold or samples are missed (for example
+when the computer sleeps).
+
+- **Desktop notification:** shown by the desktop app (`desktop.py` / the built exe) through the tray icon.
+- **Discord:** create a webhook in a Discord channel (Channel settings, Integrations, Webhooks) and add
+  its URL to `config.json` (below). Treat the URL as a password: `config.json` is in `.gitignore`.
+- Use the **Send test alert** button on the dashboard to confirm a channel works.
+
+`config.json` goes next to the database (the project folder when running `python main.py` or
+`python desktop.py`; `%LOCALAPPDATA%\BackgroundAppsTracker` for the built exe):
+```json
+{
+  "discord_webhook": "https://discord.com/api/webhooks/...",
+  "alert_cpu": 80,
+  "alert_minutes": 5,
+  "alert_cooldown_minutes": 30,
+  "alerts_enabled": true
+}
+```
+Environment variables override it: `MONITOR_DISCORD_WEBHOOK`, `MONITOR_ALERT_CPU`, `MONITOR_ALERT_MINUTES`,
+`MONITOR_ALERT_COOLDOWN_MINUTES`, `MONITOR_ALERTS_ENABLED`. Restart the app after changing settings.
+
+## Startup programs
+The dashboard lists programs that launch at login with their status (enabled or disabled in Windows)
+and whether they are running now. On Windows it reads the Run registry keys and the Startup folders;
+Linux (`~/.config/autostart`) and macOS (`LaunchAgents`) are read in a basic way. It only reads this
+information and never changes it.
+
 ## Config (env vars)
 `MONITOR_DB`, `MONITOR_PORT` (8765), `MONITOR_INTERVAL` (10), `MONITOR_RETENTION_DAYS` (14),
 `MONITOR_MIN_CPU`, `MONITOR_MIN_RAM_MB`.
 
 ## Tests
-`python -m pytest` (query logic + an end-to-end API test).
+`python -m pytest` (query logic, alert rules, config, startup parsing, and end-to-end API tests).
 
 ## Not included yet
-Alerts and startup-program tracking (Phase 4), macOS/Linux run-at-login (launchd/systemd).
+macOS/Linux run-at-login (launchd/systemd, Phase 5).

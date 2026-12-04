@@ -32,3 +32,29 @@ def test_api_end_to_end(tmp_path):
         assert r.status_code == 201 and r.json()["top_cpu"]
         assert client.get("/slow-moments").json()["moments"][0]["note"] == "felt laggy"
         assert client.get("/processes/top?hours=0").status_code == 422
+
+
+def test_alerts_fire_and_notify_through_api(tmp_path):
+    got = []
+    s = Settings(db_path=str(tmp_path / "al.db"), interval=0.5, min_cpu=0, min_ram_mb=0,
+                 alert_cpu=0.0, alert_minutes=0.0)   # everything counts as "high", instantly
+    with TestClient(create_app(s, notifiers=[got.append])) as client:
+        for _ in range(40):
+            d = client.get("/alerts").json()
+            if d["alerts"]:
+                break
+            time.sleep(0.5)
+        assert d["alerts"] and got and d["rules"]["cpu_percent"] == 0.0
+        assert d["rules"]["discord_configured"] is False and "webhook" not in str(d).lower()
+        assert client.post("/alerts/test").json()["sent"] == 1 and got[-1].test
+        st = client.get("/startup").json()
+        assert isinstance(st["items"], list)
+
+
+def test_alerts_disabled_and_no_channel(tmp_path):
+    s = Settings(db_path=str(tmp_path / "off.db"), interval=0.5, alerts_enabled=False, alert_cpu=0.0, alert_minutes=0.0)
+    with TestClient(create_app(s)) as client:
+        time.sleep(1.6)
+        d = client.get("/alerts").json()
+        assert d["alerts"] == [] and d["rules"]["enabled"] is False
+        assert client.post("/alerts/test").json() == {"sent": 0, "errors": []}

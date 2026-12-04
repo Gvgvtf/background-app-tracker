@@ -13,6 +13,9 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 import db
+import psutil
+import startup
+from alerts import Alert, DiscordNotifier
 from collector import Collector, system_snapshot
 from config import Settings
 
@@ -20,11 +23,18 @@ Metric = Literal["cpu", "ram"]
 MAX_HOURS = 24 * 365
 
 
-def create_app(settings: Settings) -> FastAPI:
+def create_app(settings: Settings, notifiers: list | None = None) -> FastAPI:
+    notifiers = notifiers if notifiers is not None else []
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         db.init(settings.db_path)
-        collector = Collector(settings)
+        if settings.discord_webhook:
+            try:
+                notifiers.append(DiscordNotifier(settings.discord_webhook))
+            except ValueError as exc:
+                logging.getLogger("monitor").warning("Discord alerts off: %s", exc)
+        collector = Collector(settings, notifiers)
         collector.start()
         app.state.collector = collector
         yield
@@ -149,6 +159,41 @@ def create_app(settings: Settings) -> FastAPI:
             return {"moments": db.slow_moments_with_context(c, limit)}
         finally:
             c.close()
+
+    # ---------------- alerts ----------------
+
+    @app.get("/alerts")
+    def list_alerts(limit: int = Query(20, ge=1, le=200)):
+        """Recent CPU alerts and the rules that trigger them (the webhook URL is never returned)."""
+        c = conn()
+        try:
+            items = db.recent_alerts(c, limit)
+        finally:
+            c.close()
+        return {"rules": {"enabled": settings.alerts_enabled, "cpu_percent": settings.alert_cpu,
+                          "minutes": settings.alert_minutes, "cooldown_minutes": settings.alert_cooldown_minutes,
+                          "discord_configured": any(isinstance(n, DiscordNotifier) for n in notifiers)},
+                "alerts": items}
+
+    @app.post("/alerts/test")
+    def test_alert():
+        """Send a test notification through every configured channel."""
+        a, sent, errors = Alert(int(time.time()), "Test alert", 0.0, 0.0, test=True), 0, []
+        for n in list(notifiers):
+            try:
+                getattr(n, "send", n)(a)
+                sent += 1
+            except Exception as exc:
+                errors.append(str(exc))
+        return {"sent": sent, "errors": errors}
+
+    # ---------------- startup programs ----------------
+
+    @app.get("/startup")
+    def startup_programs():
+        """Programs set to start with the computer, and whether each is running now."""
+        running = {(p.info["name"] or "").lower() for p in psutil.process_iter(["name"])}
+        return {"items": startup.list_startup_items(running)}
 
     # ---------------- health ----------------
 

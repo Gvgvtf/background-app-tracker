@@ -24,6 +24,14 @@ CREATE TABLE IF NOT EXISTS system_samples (
     battery_percent REAL
 );
 
+CREATE TABLE IF NOT EXISTS alerts (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts      INTEGER NOT NULL,
+    name    TEXT    NOT NULL,
+    avg_cpu REAL    NOT NULL,
+    minutes REAL    NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS slow_moments (
     id   INTEGER PRIMARY KEY AUTOINCREMENT,
     ts   INTEGER NOT NULL,
@@ -74,6 +82,7 @@ def cleanup(conn, cutoff_ts: int) -> int:
     """Delete samples older than cutoff. Slow-moment notes are kept (tiny, and hand-written)."""
     n = conn.execute("DELETE FROM samples WHERE ts < ?", (cutoff_ts,)).rowcount
     conn.execute("DELETE FROM system_samples WHERE ts < ?", (cutoff_ts,))
+    conn.execute("DELETE FROM alerts WHERE ts < ?", (cutoff_ts,))
     conn.commit()
     return n
 
@@ -84,7 +93,21 @@ def add_slow_moment(conn, ts: int, note: str) -> int:
     return cur.lastrowid
 
 
+def add_alert(conn, ts: int, name: str, avg_cpu: float, minutes: float) -> int:
+    cur = conn.execute("INSERT INTO alerts (ts, name, avg_cpu, minutes) VALUES (?,?,?,?)",
+                       (ts, name, round(avg_cpu, 1), round(minutes, 1)))
+    conn.commit()
+    return cur.lastrowid
+
+
 # ---------- reads ----------
+
+def recent_alerts(conn, limit: int = 20) -> list[dict]:
+    rows = conn.execute("SELECT id, ts, name, avg_cpu, minutes FROM alerts ORDER BY ts DESC, id DESC LIMIT ?",
+                        (limit,)).fetchall()
+    return [{"id": r["id"], "ts": iso(r["ts"]), "name": r["name"], "avg_cpu": r["avg_cpu"],
+             "minutes": r["minutes"]} for r in rows]
+
 
 def count_ticks(conn, start: float, end: float) -> int:
     return conn.execute(

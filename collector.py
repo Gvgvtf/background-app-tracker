@@ -8,6 +8,7 @@ from pathlib import Path
 import psutil
 
 import db
+from alerts import AlertTracker
 from config import Settings
 
 log = logging.getLogger("monitor.collector")
@@ -59,9 +60,12 @@ def sample_apps(min_cpu: float = 0.0, min_ram_mb: float = 0.0) -> list[tuple[str
 
 
 class Collector(threading.Thread):
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, notifiers: list | None = None):
         super().__init__(name="collector", daemon=True)
         self.s = settings
+        self.notifiers = notifiers if notifiers is not None else []  # callables taking an Alert
+        self.tracker = AlertTracker(settings.alert_cpu, settings.alert_minutes * 60,
+                                    settings.alert_cooldown_minutes * 60, max_gap=settings.interval * 3)
         self._stop_evt = threading.Event()
         self.latest: dict | None = None      # most recent tick, for /processes/now
         self.last_tick_at: float | None = None
@@ -88,6 +92,10 @@ class Collector(threading.Thread):
                 system = system_snapshot()
                 db.insert_tick(conn, ts, apps, system)
                 self.latest = {"ts": ts, "apps": apps, "system": system}
+                if self.s.alerts_enabled:
+                    for alert in self.tracker.update(ts, apps):
+                        db.add_alert(conn, alert.ts, alert.name, alert.avg_cpu, alert.minutes)
+                        self._notify(alert)
                 self.last_tick_at = time.time()
                 self.ticks += 1
                 self.last_error = None
@@ -101,6 +109,13 @@ class Collector(threading.Thread):
                 log.exception("collector tick failed")
             self.last_tick_seconds = time.perf_counter() - t0
         conn.close()
+
+    def _notify(self, alert) -> None:
+        for notify in list(self.notifiers):
+            try:
+                notify(alert)
+            except Exception:
+                log.exception("notifier failed")
 
     def overhead(self) -> dict:
         """The monitor's own cost: should stay around 1% CPU and a small footprint."""

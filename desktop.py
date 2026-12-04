@@ -18,6 +18,7 @@ import uvicorn
 import webview
 from PIL import Image
 
+from alerts import format_message
 from config import Settings
 from main import create_app
 
@@ -43,9 +44,9 @@ def port_in_use(host: str, port: int) -> bool:
 
 
 def main() -> None:
-    settings = Settings.from_env()
-    if FROZEN and "MONITOR_DB" not in os.environ:
-        settings.db_path = str(data_dir() / "monitor.db")  # survives updates; not in a temp folder
+    if FROZEN:
+        os.environ.setdefault("MONITOR_DB", str(data_dir() / "monitor.db"))  # survives updates
+    settings = Settings.from_env()  # also reads config.json next to the database
     if FROZEN:
         logging.basicConfig(filename=data_dir() / "tracker.log", level=logging.INFO)
     else:
@@ -61,7 +62,8 @@ def main() -> None:
             webview.start()
         return
 
-    server = uvicorn.Server(uvicorn.Config(create_app(settings), host=settings.host,
+    notifiers: list = []  # the tray notification is added below, once the icon exists
+    server = uvicorn.Server(uvicorn.Config(create_app(settings, notifiers), host=settings.host,
                                            port=settings.port, log_config=None))
     server_thread = threading.Thread(target=server.run, name="server", daemon=True)
     server_thread.start()
@@ -101,6 +103,7 @@ def main() -> None:
         ),
     )
     icon.run_detached()
+    notifiers.append(lambda alert: icon.notify(format_message(alert)[1], format_message(alert)[0]))
     webview.start()  # blocks until the window is destroyed (Quit)
 
     server.should_exit = True
